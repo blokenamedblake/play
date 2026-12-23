@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sprocket desk buddy</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap">
+<style>
+/* VOICE: deadpan, useless, proud.
+   IDEA: a tiny arcade cabinet screen living on a spare tablet.
+   PICTURE: 160x120 pixel room with Sprocket the robot, full width.
+   COLOUR and TYPE: night-room navy, Spurs silver and black, cyan face; Press Start 2P.
+   LAYOUT: screen fills the tablet, one slim button row and caption below. */
+:root{color-scheme:dark;--bg:#0b0e13;--ink:#d9e1e8;--dim:#8794a1;--btn:#1b222c;--on:#c4ced4}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:10px}
+#c{display:block;width:min(100%,calc((100vh - 130px)*4/3));aspect-ratio:4/3;image-rendering:pixelated;image-rendering:crisp-edges;border-radius:6px;background:#000;cursor:pointer;touch-action:manipulation}
+#cap{font:clamp(10px,1.6vw,14px)/1.6 "Press Start 2P",monospace;text-align:center;min-height:1.6em;margin:0;color:var(--ink)}
+#stats{font-size:13px;color:var(--dim);text-align:center;margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+button{font:13px "Press Start 2P",monospace;color:var(--ink);background:var(--btn);border:2px solid #2c3644;border-radius:6px;min-height:44px;padding:0 14px;cursor:pointer}
+button:focus-visible{outline:3px solid #5ff3ff;outline-offset:2px}
+button[aria-pressed=true]{background:var(--on);color:#111;border-color:#fff}
+body.full .bar,body.full #stats{opacity:.15;transition:opacity .4s}
+body.full .bar:hover,body.full .bar:focus-within{opacity:1}
+</style>
+</head>
+<body>
+<canvas id="c" width="160" height="120" aria-label="Sprocket the pixel robot"></canvas>
+<p id="cap">Booting...</p>
+<p id="stats"></p>
+<div class="bar">
+  <button id="bGame" aria-pressed="false">Spurs game on</button>
+  <button id="bSweat">Sweater: auto</button>
+  <button id="bNext">Next scene</button>
+  <button id="bFull">Full screen</button>
+</div>
+<script>
+{
+const cv=document.getElementById('c'),g=cv.getContext('2d'),cap=document.getElementById('cap'),st=document.getElementById('stats');
+const W=160,H=120,FL=98,BY=FL-36;
+const r=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),w,h)};
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+let t=0,tapFace=null,tapUntil=0,override=null,overrideUntil=0,game=false,gameUntil=0,cheerAt=0,cheerEnd=0,cheerMsg='',sweaterMode='auto',sweaterBump=0,conf=[],lastCap='';
+
+/* stats reset each day */
+const today=()=>new Date().toDateString();
+let S={day:today(),pancakes:0,mail:0,slices:0,boops:0,cheers:0};
+try{const s=JSON.parse(localStorage.getItem('sprocket')||'null');if(s&&s.day===today())S=s}catch(e){}
+const save=()=>{try{localStorage.setItem('sprocket',JSON.stringify(S))}catch(e){}};
+const bump=k=>{if(S.day!==today())S={day:today(),pancakes:0,mail:0,slices:0,boops:0,cheers:0};S[k]++;save()};
+
+/* faces: rects inside an 18x10 screen */
+const E='#5ff3ff';
+const FACES={
+normal:[[4,2,2,3],[12,2,2,3],[6,7,6,1]],
+blink:[[4,4,2,1],[12,4,2,1],[6,7,6,1]],
+happy:[[3,3,1,1],[4,2,2,1],[6,3,1,1],[11,3,1,1],[12,2,2,1],[14,3,1,1],[5,6,1,1],[6,7,6,1],[12,6,1,1]],
+sad:[[4,3,2,2],[12,3,2,2],[5,8,1,1],[6,7,6,1],[12,8,1,1]],
+shock:[[3,1,3,3],[12,1,3,3],[8,6,2,3]],
+sleep:[[3,4,3,1],[12,4,3,1]],
+angry:[[3,1,3,1],[6,2,1,1],[12,1,3,1],[11,2,1,1],[4,3,2,2],[12,3,2,2],[6,7,6,1]],
+dizzy:[[3,2,1,1],[5,2,1,1],[4,3,1,1],[3,4,1,1],[5,4,1,1],[12,2,1,1],[14,2,1,1],[13,3,1,1],[12,4,1,1],[14,4,1,1],[7,7,4,1]],
+smug:[[3,3,3,1],[12,3,3,1],[7,7,5,1],[12,6,1,1]],
+love:[[3,2,1,1],[5,2,1,1],[3,3,3,2],[4,5,1,1],[12,2,1,1],[14,2,1,1],[12,3,3,2],[13,5,1,1],[6,7,6,1]],
+glow:[[4,2,2,3],[12,2,2,3],[7,7,4,2]],
+nervous:[[4,2,2,3],[12,2,2,3],[5,7,1,1],[6,8,1,1],[7,7,1,1],[8,8,1,1],[9,7,1,1],[10,8,1,1],[11,7,1,1]],
+wink:[[4,2,2,3],[11,4,3,1],[6,7,6,1],[11,6,1,1]],
+grr:[[3,2,3,1],[12,2,3,1],[5,6,8,3]]
+};
+const TAP=['shock','love','dizzy','wink','grr','happy','smug'];
+const blinky=f=>(t%150<5)?'blink':f;
+
+/* 15 Christmas sweaters: [body, stripe, dots] */
+const SW=[['#c0392b','#fff','#2ecc71'],['#1e8449','#fff','#e74c3c'],['#1f3a93','#fff','#f1c40f'],['#7d3c98','#f1c40f','#fff'],['#e67e22','#fff','#1e8449'],['#2c3e50','#e74c3c','#fff'],['#a93226','#f1c40f','#fff'],['#117864','#f5b7b1','#fff'],['#f5f5f5','#c0392b','#1e8449'],['#5d6d7e','#fff','#e74c3c'],['#922b21','#2ecc71','#fff'],['#1a5276','#aed6f1','#fff'],['#d4ac0d','#c0392b','#fff'],['#6e2c00','#fff','#2ecc71'],['#c71585','#fff','#2ecc71']];
+function sweaterOn(){if(sweaterMode==='on')return true;if(sweaterMode==='off')return false;const d=new Date();return d.getMonth()===11||(d.getMonth()===0&&d.getDate()<=6)}
+function sweater(){const d=new Date(),doy=Math.floor((d-new Date(d.getFullYear(),0,0))/864e5);const s=SW[(doy+sweaterBump)%SW.length];
+ return {body:s[0],pattern:(x,y)=>{r(x,y+2,18,1,s[1]);for(let i=0;i<18;i+=2)r(x+i,y+4+(i%4?1:0),1,1,s[2]);r(x+8,y+6,2,1,s[1]);r(x+7,y+7,4,1,s[1]);r(x+6,y+8,6,1,s[1]);r(x+8,y+9,2,1,'#8b5a2b')}}}
+const jersey={body:'#111',pattern:(x,y)=>{r(x,y,18,1,'#c4ced4');r(x+3,y+1,1,10,'#c4ced4');r(x+14,y+1,1,10,'#c4ced4');
+ /* pixel 21 */ [[6,3,3,1],[8,4,1,1],[6,5,3,1],[6,6,1,1],[6,7,3,1],[11,3,1,5]].forEach(p=>r(x+p[0],y+p[1],p[2],p[3],'#c4ced4'))}};
+function outfit(){if(game)return jersey;if(sweaterOn())return sweater();return {body:'#7f8c99'}}
+
+/* the robot. returns hand positions */
+function bot(x,y,o){
+ const dk='#1a1f26',hd='#a9b4bf',hl='#d7dee5',fit=outfit();
+ r(x+1,FL,24,2,'rgba(0,0,0,.3)');
+ r(x+11,y-5,2,5,dk);r(x+10,y-8,4,3,o.dim?'#553':((t>>4)%2?'#ff5a4f':'#ffb84f'));
+ r(x-1,y-1,26,18,dk);r(x,y,24,16,hd);r(x,y,24,2,hl);r(x+3,y+3,18,10,'#10161d');
+ const f=(tapUntil>performance.now()&&tapFace)?tapFace:o.face;
+ for(const p of FACES[f]||FACES.normal)r(x+3+p[0],y+3+p[1],p[2],p[3],o.glow||E);
+ r(x+9,y+16,6,2,dk);r(x+2,y+17,20,13,dk);r(x+3,y+18,18,11,fit.body);if(fit.pattern)fit.pattern(x+3,y+18);
+ const hands={};
+ const arm=(side,pose)=>{const ax=side==='l'?x-3:x+22;
+  if(pose==='up'){r(ax,y+6,4,13,dk);r(ax+1,y+7,2,11,hd);hands[side]=[ax,y+4];r(ax,y+3,4,3,dk)}
+  else if(pose==='out'){const bx=side==='l'?ax-7:ax;r(bx,y+18,11,4,dk);r(bx+1,y+19,9,2,hd);const hx=side==='l'?bx-2:bx+10;r(hx,y+17,3,6,dk);hands[side]=[hx,y+17]}
+  else{r(ax,y+18,4,10,dk);r(ax+1,y+19,2,8,hd);r(ax,y+27,4,3,dk);hands[side]=[ax,y+27]}};
+ arm('l',o.l||'down');arm('r',o.r||'down');
+ r(x+6,y+30,4,5,dk);r(x+14,y+30,4,5,dk);r(x+5,y+34,6,2,dk);r(x+13,y+34,6,2,dk);
+ return hands;
+}
+
+/* room by hour */
+function room(h,dark){
+ const night=h<5||h>=21,sky=night?'#0b1430':h<7?'#f3a86b':h<17?'#7cc6f2':h<19?'#f08a5d':'#3b2f6b';
+ r(0,0,W,FL,game?'#23272e':'#2f3e4f');r(0,FL,W,H-FL,'#5a3d2b');for(let i=0;i<W;i+=16)r(i,FL,1,H-FL,'#4a3122');r(0,FL,W,2,'#6e4c35');
+ r(108,14,40,30,'#1a222c');r(110,16,36,26,sky);
+ if(night){r(134,19,5,5,'#f4f1c9');for(let i=0;i<6;i++)r(112+i*6,(i*7)%20+18,1,1,'#fff')}else{r(114,19,6,6,'#ffe066');const cx=110+((t>>3)%48)-6;r(cx,30,8,3,'#fff');r(cx+2,28,4,2,'#fff')}
+ r(108,14,40,2,'#1a222c');r(108,14,2,30,'#1a222c');r(146,14,2,30,'#1a222c');r(127,16,2,26,'#1a222c');r(110,28,36,2,'#1a222c');r(106,44,44,3,'#3b4b5e');
+ if(dark)r(0,0,W,H,dark);
+}
+
+/* scenes */
+const SCENES={
+sleep(h){room(h);const x=66;bot(x,BY,{face:'sleep',dim:1,glow:'#2a7d86'});
+ r(x+24,BY+26,10,2,'#111');r(x+34,BY+26,2,FL-BY-26,'#111');r(x+32,FL-4,6,4,'#333');r(x+33,FL-3,1,1,(t>>5)%2?'#3f3':'#131');
+ r(0,0,W,H,'rgba(5,8,25,.6)');
+ for(let i=0;i<3;i++){const p=(t+i*40)%120,zx=x+26+p/6+i*2,zy=BY-6-p/3;if(p<100){const c='rgba(200,230,255,'+(1-p/100)+')';r(zx,zy,4,1,c);r(zx+2,zy+1,1,1,c);r(zx+1,zy+2,1,1,c);r(zx,zy+3,4,1,c)}}
+ return 'Charging. Do not disturb.'},
+coffee(h){room(h);const x=62,p=t%240,sip=p>150&&p<200;const hd=bot(x,BY,{face:sip?'happy':blinky('normal'),r:sip?'up':'out'});
+ const [mx,my]=sip?[x+18,BY+6]:[hd.r[0]-2,hd.r[1]-5];r(mx,my,6,6,'#f2f2f2');r(mx+6,my+1,2,4,'#f2f2f2');r(mx+1,my+1,4,1,'#6b3e26');
+ if(!sip)for(let i=0;i<2;i++)r(mx+2+i*2,my-2-((t>>2)+i*3)%6,1,1,'rgba(255,255,255,.6)');
+ return 'Morning coffee. He is a robot.'},
+pancakes(h){room(h);r(18,72,30,26,'#3a3f47');r(16,70,34,3,'#22262c');r(24,69,18,1,(t>>2)%2?'#ff7b2e':'#ffb02e');
+ const x=54,p=t%120,fy=p<40?62-Math.sin(p/40*Math.PI)*22:62;bot(x,BY,{face:p<40?'happy':blinky('normal'),l:'out'});
+ r(26,66,18,3,'#222');r(44,67,6,1,'#222');r(29,fy,12,3,'#e6b35a');r(30,fy,10,1,'#f3d08a');
+ if(p===119)bump('pancakes');
+ r(96,80,30,3,'#7a5233');r(98,83,2,15,'#5d3d26');r(122,83,2,15,'#5d3d26');r(100,78,22,2,'#eee');
+ const n=Math.min(S.pancakes,12);for(let i=0;i<n;i++)r(102,76-i*2,18,2,i%2?'#d9a24a':'#e6b35a');
+ r(134,62,3,36,'#7a5233');r(126,80,11,3,'#7a5233');r(126,83,2,15,'#7a5233');
+ return 'Pancakes for no one. Stack: '+S.pancakes},
+mail(h){room(h);r(26,70,3,28,'#555');r(16,58,22,12,'#1f5fbf');r(16,58,22,2,'#3a7be0');r(38,(t%300<130)?58:64,2,8,'#e33');
+ r(112,82,14,16,'#6c7a86');r(110,80,18,3,'#8796a3');for(let i=0;i<3;i++)r(115+i*4,85,1,11,'#56626d');
+ const x=62,p=t%300,face=p<50?blinky('normal'):p<80?'shock':p<130?'smug':'happy';const hd=bot(x,BY,{face,l:p<130?'out':'down',r:p>=130&&p<140?'up':'down'});
+ let lx,ly;if(p<130){[lx,ly]=[hd.l[0]-6,hd.l[1]-2]}else if(p<190){const q=(p-130)/60;lx=x+24+q*(114-x-24);ly=BY+4-Math.sin(q*Math.PI)*30+q*72}else lx=-99;
+ if(lx>-99){r(lx,ly,8,5,'#fff');r(lx,ly,8,1,'#ccc');r(lx+3,ly+2,2,1,'#c33')}
+ if(p===190)bump('mail');
+ return 'Checks the mail. Bins the mail. Binned: '+S.mail},
+golf(h){room(h);r(118,97,40,2,'#3fa34d');r(146,68,1,30,'#ddd');r(147,68,8,5,'#e33');r(112,80,16,18,'#2f7a3a');r(115,76,10,6,'#3c9a4a');
+ const x=34,p=t%180,hit=p>=70;const pose=p<60?'down':p<70?'up':'up';const face=p<60?blinky('normal'):p<95?'shock':p<150?'angry':'sad';
+ bot(x,BY,{face,l:pose,r:p<60?'out':pose});
+ if(p<60){r(x+33,BY+20,2,14,'#ccc');r(x+33,FL-3,5,2,'#999');r(x+38,FL-2,2,2,'#fff')}
+ else if(p<70){r(x+22,BY-10,2,14,'#ccc');r(x+20,BY-12,5,2,'#999');r(x+38,FL-2,2,2,'#fff')}
+ else{r(x-4,BY-10,2,14,'#ccc');r(x-7,BY-12,5,2,'#999');
+  if(p<130){const q=(p-70)/60;r(x+38+q*(120-x-38)+Math.sin(q*9)*3,FL-2-Math.sin(q*Math.PI)*40+q*14,2,2,'#fff')}}
+ if(p===70)bump('slices');
+ return hit&&p<150?'SLICE. Every time. Slices: '+S.slices:'Long lunch. Golf practice.'},
+wifi(h){room(h);r(18,60,18,6,'#222');r(18,66,18,2,'#111');r(20,62,2,2,(t>>3)%2?'#f33':'#311');r(24,62,2,2,'#311');r(14,66,26,2,'#3b4b5e');
+ const x=64,ph=(t>>4)%4,face=['angry','sad','shock','grr'][ph];bot(x,BY+((t>>3)%2),{face,l:ph%2?'up':'down',r:ph%2?'down':'up'});
+ const ix=x+6,iy=BY-26,bars=Math.max(0,3-((t>>5)%4));for(let i=0;i<3;i++)r(ix+6-i*2-1,iy+8-i*3,2+i*4+2,2,i<bars?'#9fd':'#445');
+ if((t>>3)%2){r(ix+12,iy-2,2,2,'#f33');r(ix+14,iy,2,2,'#f33');r(ix+16,iy-2,2,2,'#f33');r(ix+12,iy+2,2,2,'#f33');r(ix+16,iy+2,2,2,'#f33')}
+ return 'No Wi-Fi. Yours works fine.'},
+plant(h){room(h);r(102,86,12,12,'#b5651d');r(101,84,14,3,'#c97a32');
+ [[107,70,2,14],[100,72,7,3],[109,66,7,3],[103,62,5,3],[110,76,6,3]].forEach(p=>r(p[0],p[1],p[2],p[3],'#3fd06a'));r(106,70,1,1,'#fff');
+ const x=70,hd=bot(x,BY,{face:(t%200<100)?'love':blinky('normal'),r:'out'});
+ const [cx,cy]=hd.r;r(cx,cy-2,8,6,'#3d8fd0');r(cx+8,cy-1,5,1,'#3d8fd0');
+ for(let i=0;i<4;i++){const d=(t*2+i*9)%30;r(cx+13+d/6,cy+d,1,2,'#7fd0ff')}
+ return 'Watering the plastic plant. Again.'},
+arcade(h){const late=h>=22||h<1;room(h,late?'rgba(5,8,25,.45)':'rgba(5,8,25,.2)');
+ r(96,38,30,60,'#3b1f6b');r(96,38,30,2,'#5a33a0');r(98,41,26,7,['#ff3e8a','#ffd23e','#3effc8'][(t>>4)%3]);r(100,50,22,17,'#000');
+ const sx=101+((t>>1)%20),sy=58+Math.round(Math.sin(t/6)*4);r(sx,sy,3,3,'#ffd23e');r(101+((t*3)%20),52,2,2,'#f33');r(101+((t*2+9)%20),63,2,2,'#3effc8');
+ r(94,68,34,5,'#222');r(100,66,3,2,'#e33');r(106,66,3,2,'#3be');r(112,66,3,2,'#ee3');
+ const x=60,hd=bot(x,BY+((t>>2)%2?0:1),{face:late?((t>>5)%2?'nervous':'glow'):'glow',glow:['#ff8ab8','#ffe27a','#7affdc'][(t>>4)%3],r:'out'});
+ r(0,0,W,H,'rgba(80,40,160,'+(0.05+((t>>2)%2)*0.03)+')');
+ return late?'Way past his bedtime.':'Arcade time. One more go.'},
+game(h){room(h);
+ r(8,48,48,32,'#111');r(10,50,44,26,'#2d8a3e');r(31,50,1,26,'#dfe');r(28,60,7,6,'rgba(255,255,255,.25)');r(29,61,5,4,'#2d8a3e');
+ for(let i=0;i<6;i++){const px=12+((i*13+Math.sin(t/20+i)*10+40)%38),py=52+((i*7)%20);r(px,py,2,2,i%2?'#c4ced4':'#111')}
+ r(28,80,8,18,'#333');r(22,96,20,2,'#222');
+ const now=performance.now();if(!cheerAt)cheerAt=now+15000+Math.random()*30000;
+ if(now>cheerAt&&now>cheerEnd){cheerEnd=now+5000;cheerAt=now+30000+Math.random()*60000;cheerMsg=pick(['BIG PLAY!','GO SPURS GO!','DEFENCE!','AND ONE!','FROM DOWNTOWN!','WHAT A BLOCK!']);bump('cheers');
+  for(let i=0;i<60;i++)conf.push({x:90+Math.random()*20,y:BY,vx:(Math.random()-.5)*3,vy:-1-Math.random()*3,c:pick(['#c4ced4','#fff','#111','#5ff3ff','#ffd23e'])})}
+ const party=now<cheerEnd,x=84,hop=party&&(t>>2)%2?-3:0;
+ const hd=bot(x,BY+hop,{face:party?'happy':(t%400<200?'nervous':blinky('normal')),l:party?'up':'down',r:party?'up':'out'});
+ const [fx,fy]=hd.r;if(party){r(fx+1,fy-14,1,16,'#ddd');const w=(t>>2)%2;r(fx+2,fy-14+w,10,7,'#111');r(fx+2,fy-14+w,10,1,'#c4ced4');r(fx+2,fy-8+w,10,1,'#c4ced4')}
+ else{r(fx+1,fy-10,4,10,'#c4ced4');r(fx+2,fy-14,2,4,'#c4ced4')}
+ return party?cheerMsg:'Game day. He is very nervous.'}
+};
+const ORDER=['sleep','coffee','pancakes','mail','golf','wifi','plant','arcade','game'];
+const SCHED=[[0,6,'sleep'],[6,9,'coffee'],[9,11,'pancakes'],[11,12,'mail'],[12,14,'golf'],[14,16,'wifi'],[16,19,'plant'],[19,24,'arcade']];
+function current(h){const now=performance.now();if(game&&Date.now()>gameUntil){game=false;syncBtns()}
+ if(override&&now<overrideUntil)return override;override=null;if(game)return 'game';return SCHED.find(s=>h>=s[0]&&h<s[1])[2]}
+
+function drawConf(){conf=conf.filter(c=>c.y<FL);for(const c of conf){c.x+=c.vx;c.y+=c.vy;c.vy+=.08;r(c.x,c.y,1,2,c.c)}}
+
+let last=0;
+function loop(ts){requestAnimationFrame(loop);if(ts-last<33)return;last=ts;t++;
+ const h=new Date().getHours(),sc=current(h);let txt=SCENES[sc](h);drawConf();
+ if(override)txt+=' (preview)';if(txt!==lastCap){cap.textContent=txt;lastCap=txt}
+ if(t%30===0)st.textContent='Today: '+S.pancakes+' pancakes for no one, '+S.mail+' letters binned, '+S.slices+' slices, '+S.cheers+' cheers, '+S.boops+' boops. Useful features: 0.';
+}
+requestAnimationFrame(loop);
+
+/* controls */
+const bG=document.getElementById('bGame'),bS=document.getElementById('bSweat');
+function syncBtns(){bG.setAttribute('aria-pressed',game);bG.textContent=game?'Game over':'Spurs game on';bS.textContent='Sweater: '+sweaterMode}
+bG.addEventListener('click',()=>{game=!game;gameUntil=Date.now()+3*3600e3;cheerAt=0;cheerEnd=0;override=null;syncBtns()});
+bS.addEventListener('click',()=>{sweaterMode={auto:'on',on:'off',off:'auto'}[sweaterMode];if(sweaterMode==='on')sweaterBump++;syncBtns()});
+document.getElementById('bNext').addEventListener('click',()=>{const h=new Date().getHours(),i=ORDER.indexOf(current(h));override=ORDER[(i+1)%ORDER.length];overrideUntil=performance.now()+120000});
+document.getElementById('bFull').addEventListener('click',async()=>{try{await document.documentElement.requestFullscreen()}catch(e){}document.body.classList.toggle('full');try{await navigator.wakeLock.request('screen')}catch(e){}});
+cv.addEventListener('click',()=>{tapFace=pick(TAP);tapUntil=performance.now()+1500;bump('boops')});
+syncBtns();
+}
+</script>
+</body>
+</html>
